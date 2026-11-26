@@ -25,6 +25,14 @@ python season_data.py             # resultados, posiciones, líderes y calendari
 python build_page.py              # genera output/pizarra_nfl.html (página visual)
 ```
 
+## Titulares confirmados manualmente
+Si un equipo anuncia a su QB titular antes de que el depth chart lo refleje, agrégalo en `qb_overrides.json`:
+```json
+{"2026-12": {"ARI": "Josh Johnson"}}
+```
+La clave es `temporada-semana`. Si el QB titular está Questionable, la página muestra además la probabilidad
+si no juega y entra su suplente.
+
 ## Datos en vivo (live.py, injuries.py)
 - ESPN: líneas de apertura y actuales (DraftKings), estadio y techado, estatus de lesiones (incluye IR).
 - Open-Meteo: pronóstico de temperatura, viento y lluvia a la hora del kickoff. Temperatura y viento entran al modelo.

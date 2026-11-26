@@ -98,6 +98,70 @@ def depth_chart_qbs(target, lineups):
     return t, notes
 
 
+def _set_qb(t, i, side, gsis, name):
+    t.at[i, f"{side}_qb_id"], t.at[i, f"{side}_qb_name"] = gsis, name
+    t.at[i, f"{side}_qb_rating"] = features.qb_rating_now(gsis)
+    t.at[i, "qb_diff"] = t.at[i, "home_qb_rating"] - t.at[i, "away_qb_rating"]
+    t.at[i, "home_qb_vs_team"] = t.at[i, "home_qb_rating"] - t.at[i, "home_ew_off_pass"]
+    t.at[i, "away_qb_vs_team"] = t.at[i, "away_qb_rating"] - t.at[i, "away_ew_off_pass"]
+
+
+def manual_qb_overrides(target, season, week):
+    """qb_overrides.json: titulares confirmados por el entrenador que el depth chart aún no refleja.
+    Formato: {"2026-12": {"ARI": "Josh Johnson"}}"""
+    f = ROOT / "qb_overrides.json"
+    if not f.exists():
+        return target, []
+    ov = json.loads(f.read_text()).get(f"{season}-{week}", {})
+    if not ov:
+        return target, []
+    pl = pd.read_parquet(DATA / "players.parquet", columns=["gsis_id", "display_name", "position"])
+    pl = pl[pl.position == "QB"]
+    notes, t = [], target.copy()
+    for i, r in t.iterrows():
+        for side in ("home", "away"):
+            name = ov.get(r[f"{side}_team"])
+            if not name or name == r[f"{side}_qb_name"]:
+                continue
+            hit = pl[pl.display_name == name]
+            if hit.empty:
+                print("Aviso: no encontré al QB", name)
+                continue
+            notes.append(f"{r[f'{side}_team']}: {r[f'{side}_qb_name']} → {name} (confirmado por el equipo)")
+            _set_qb(t, i, side, hit.gsis_id.iloc[-1], name)
+    return t, notes
+
+
+def qb_scenarios(m, target, status_by_id, season):
+    """Para QBs titulares en duda (Questionable): probabilidad si no juega y entra el suplente."""
+    f = DATA / f"depth_charts_{season}.parquet"
+    if not f.exists():
+        return {}
+    dc = pd.read_parquet(f)
+    dc["team"] = dc["team"].replace(features.TEAM_MAP)
+    dc = dc[dc.pos_abb == "QB"]
+    dc = dc[dc.dt == dc.groupby("team").dt.transform("max")].sort_values(["team", "pos_rank"])
+    out = {}
+    for i, r in target.iterrows():
+        if r.get("played"):
+            continue
+        for side in ("home", "away"):
+            qb = r[f"{side}_qb_id"]
+            if status_by_id.get(qb) != "Questionable":
+                continue
+            c = dc[(dc.team == r[f"{side}_team"]) & (dc.gsis_id != qb)]
+            c = c[~c.gsis_id.map(lambda x: injuries.STATUS_W.get(status_by_id.get(x), 0) >= 0.5)]
+            if c.empty:
+                continue
+            t = target.loc[[i]].copy()
+            _set_qb(t, i, side, c.iloc[0].gsis_id, c.iloc[0].player_name)
+            alt = m.predict(t).iloc[0]
+            out[r.game_id] = {"team": r[f"{side}_team"], "starter": r[f"{side}_qb_name"],
+                              "backup": c.iloc[0].player_name, "p_home_alt": float(alt.p_home),
+                              "margin_alt": float(alt.pred_margin)}
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--season", type=int)
@@ -141,9 +205,12 @@ def main():
     lineups = injuries.probable_starters(season, set(target.home_team) | set(target.away_team), status)
     target, qb_notes2 = depth_chart_qbs(target, lineups)
     qb_notes += qb_notes2
+    target, qb_notes3 = manual_qb_overrides(target, season, week)
+    qb_notes += qb_notes3
 
     # ---------------- Modelo ----------------
     m = model.NFLModel().fit(played)
+    scen = qb_scenarios(m, target, status_by_id, season)
     pr = m.predict(target)
     pr = pr.merge(target.drop(columns=[c for c in pr.columns if c != "game_id"], errors="ignore"), on="game_id")
 
@@ -205,6 +272,12 @@ def main():
     js = to_json(pr, pp, hist, status, season, week, qb_notes, removed, co, sd_ratio)
     js['lineups'] = {k: [{kk: vv for kk, vv in r.items() if kk != 'gsis'} for r in v] for k, v in lineups.items()}
     js['cleared'] = cleared[['team', 'name', 'pos']].fillna('').to_dict('records')
+    # escenarios de QB en duda (con el mismo ajuste de lesiones que el pronóstico principal)
+    adj = dict(zip(pr.game_id, pr.inj_margin_adj))
+    for gid, sc in scen.items():
+        sc["p_home_alt"] = float(norm.cdf(norm.ppf(min(max(sc["p_home_alt"], .01), .99)) + adj.get(gid, 0) / m.sd_margin))
+        sc["margin_alt"] = sc["margin_alt"] + adj.get(gid, 0)
+    js['qb_scenarios'] = scen
     (OUT / "semana.json").write_text(json.dumps(_sanitize(js), ensure_ascii=False, default=_clean, allow_nan=False))
     print(render_md(pr, pp, season, week, qb_notes)[:3000])
 

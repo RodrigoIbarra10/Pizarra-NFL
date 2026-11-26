@@ -348,6 +348,9 @@ function card(g){
   }
   if(g.status==='Final'&&g.home_score_live!=null){const hw=g.home_score_live>g.away_score_live; const ok=(hw&&g.p_home>=.5)||(!hw&&g.p_home<.5);
     tags.unshift(`<span class="tag ${ok?'good':'bad'}">${ok?'El modelo acertó al ganador':'El modelo falló al ganador'}</span>`);}
+  const sc=(D.qb_scenarios||{})[g.game_id];
+  if(sc){const ph=sc.p_home_alt, fv=ph>=.5?g.home_team:g.away_team;
+    tags.push(`<span class="tag warn">${esc(sc.starter)} en duda. Si no juega (entra ${esc(sc.backup)}): ${fv} ${Math.round(Math.max(ph,1-ph)*100)}%</span>`);}
   const subs=[g.away_team,g.home_team].map(t=>(D.lineups?.[t]||[]).filter(r=>r.replaces).length);
   if(subs[0]+subs[1]>0) tags.push(`<span class="tag">Titulares que no juegan: ${g.away_team} ${subs[0]} · ${g.home_team} ${subs[1]}</span>`);
   if(I.wxRel) tags.push(`<span class="tag warn">Clima: ${wxText(g).split(' · ').slice(0,3).join(' · ')}</span>`);
