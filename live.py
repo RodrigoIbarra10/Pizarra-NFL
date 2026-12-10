@@ -122,6 +122,14 @@ def _openmeteo_batch(df):
             j = json.loads(body)
             break
         print(f"  Open-Meteo respondió {code or r.stderr.strip()[:60]}; reintento en {wait or 5}s")
+    import hashlib
+    cache = DATA / "openmeteo_cache" / (hashlib.md5(url.encode()).hexdigest() + ".json")
+    if j is not None:
+        cache.parent.mkdir(exist_ok=True)
+        cache.write_text(json.dumps(j))
+    elif cache.exists() and time.time() - cache.stat().st_mtime < 12 * 3600:
+        print("  Open-Meteo sin respuesta; uso el pronóstico guardado de", time.strftime("%H:%M", time.localtime(cache.stat().st_mtime)))
+        j = json.loads(cache.read_text())
     if j is None:
         return {}
     j = j if isinstance(j, list) else [j]
